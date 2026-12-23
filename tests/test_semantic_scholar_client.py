@@ -82,3 +82,63 @@ def test_search_papers_rejects_invalid_limit():
 
     with pytest.raises(ValueError):
         client.search_papers(limit=0)
+
+    with pytest.raises(ValueError):
+        client.search_papers(limit=101)
+
+
+def test_search_papers_rejects_empty_query():
+    client = SemanticScholarClient()
+
+    with pytest.raises(ValueError):
+        client.search_papers(query="   ")
+
+
+def test_client_sets_api_key_header():
+    client = SemanticScholarClient(api_key="test-key-123")
+
+    assert client.session.headers["x-api-key"] == "test-key-123"
+
+
+def test_parse_paper_handles_empty_pdf_url_and_whitespace_title():
+    client = SemanticScholarClient()
+
+    item = sample_response()["data"][0]
+    item["title"] = "  Deep   Learning\nPaper  "
+    item["abstract"] = "   "
+    item["openAccessPdf"] = {"url": ""}
+
+    paper = client._parse_paper(item)
+
+    assert paper is not None
+    assert paper.title == "Deep Learning Paper"
+    assert paper.abstract is None
+    assert paper.pdf_url is None
+
+
+def test_search_papers_retries_on_rate_limit(monkeypatch):
+    monkeypatch.setattr(
+        "src.discovery.semantic_scholar_client.time.sleep",
+        lambda _: None
+    )
+
+    client = SemanticScholarClient(max_retries=2, retry_delay=0)
+
+    rate_limited_response = Mock()
+    rate_limited_response.status_code = 429
+    rate_limited_response.headers = {"Retry-After": "0"}
+
+    ok_response = Mock()
+    ok_response.status_code = 200
+    ok_response.headers = {}
+    ok_response.json.return_value = sample_response()
+    ok_response.raise_for_status = Mock()
+
+    client.session.get = Mock(
+        side_effect=[rate_limited_response, ok_response]
+    )
+
+    papers = client.search_papers(query="computer vision", limit=1)
+
+    assert len(papers) == 1
+    assert client.session.get.call_count == 2

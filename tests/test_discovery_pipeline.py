@@ -2,18 +2,20 @@
 from unittest.mock import Mock
 
 import pytest
+import requests
 
 from src.discovery.discovery_pipeline import DiscoveryPipeline
 from src.models.paper import Paper
 
 
-def create_paper(paper_id):
+def create_paper(paper_id, source="arxiv", doi=None):
     return Paper(
         paper_id=paper_id,
         title=f"Computer Vision Paper {paper_id}",
         authors=["Author A"],
         abstract="A computer vision research paper.",
-        source="arxiv",
+        source=source,
+        doi=doi,
         paper_url=f"https://arxiv.org/abs/{paper_id}",
         pdf_url=f"https://arxiv.org/pdf/{paper_id}",
     )
@@ -94,3 +96,73 @@ def test_pipeline_rejects_negative_download_limit():
 
     with pytest.raises(ValueError):
         pipeline.run(download_limit=-1)
+
+
+def test_pipeline_merges_semantic_scholar_papers():
+    pipeline = DiscoveryPipeline()
+
+    arxiv_paper = create_paper(
+        "arxiv:2612.11111",
+        source="arxiv",
+        doi="10.1234/shared"
+    )
+    duplicate_s2_paper = create_paper(
+        "semantic_scholar:dup",
+        source="semantic_scholar",
+        doi="https://doi.org/10.1234/shared"
+    )
+    unique_s2_paper = create_paper(
+        "semantic_scholar:unique",
+        source="semantic_scholar",
+        doi="10.1234/unique"
+    )
+
+    pipeline.arxiv_client.search_papers = Mock(
+        return_value=[arxiv_paper]
+    )
+    pipeline.semantic_scholar_client.search_papers = Mock(
+        return_value=[duplicate_s2_paper, unique_s2_paper]
+    )
+    pipeline.pdf_downloader.download_pdf = Mock(
+        return_value="downloaded.pdf"
+    )
+
+    result = pipeline.run(
+        max_results=1,
+        download_limit=0,
+        semantic_scholar_query="computer vision",
+        semantic_scholar_limit=2,
+        keywords=["computer vision"],
+    )
+
+    assert len(result) == 2
+    assert {paper.paper_id for paper in result} == {
+        "arxiv:2612.11111",
+        "semantic_scholar:unique",
+    }
+    pipeline.semantic_scholar_client.search_papers.assert_called_once_with(
+        query="computer vision",
+        limit=2
+    )
+
+
+def test_pipeline_continues_when_semantic_scholar_fails():
+    pipeline = DiscoveryPipeline()
+
+    arxiv_paper = create_paper("arxiv:2612.11111")
+
+    pipeline.arxiv_client.search_papers = Mock(
+        return_value=[arxiv_paper]
+    )
+    pipeline.semantic_scholar_client.search_papers = Mock(
+        side_effect=requests.RequestException("rate limited")
+    )
+
+    result = pipeline.run(
+        max_results=1,
+        download_limit=0,
+        semantic_scholar_query="computer vision",
+    )
+
+    assert len(result) == 1
+    assert result[0].paper_id == "arxiv:2612.11111"

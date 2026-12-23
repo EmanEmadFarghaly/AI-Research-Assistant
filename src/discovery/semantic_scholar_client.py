@@ -1,7 +1,8 @@
 import os
-import requests
-
+import time
 from datetime import date
+
+import requests
 from dotenv import load_dotenv
 
 from src.models.paper import Paper
@@ -15,18 +16,29 @@ class SemanticScholarClient:
 
     BASE_URL = "https://api.semanticscholar.org/graph/v1/paper/search"
 
-    def __init__(self):
+    def __init__(
+        self,
+        api_key: str | None = None,
+        max_retries: int = 2,
+        retry_delay: float = 2.0,
+    ):
         self.session = requests.Session()
+        self.max_retries = max_retries
+        self.retry_delay = retry_delay
 
-        api_key = os.getenv("SEMANTIC_SCHOLAR_API_KEY")
+        resolved_api_key = (
+            api_key
+            if api_key is not None
+            else os.getenv("SEMANTIC_SCHOLAR_API_KEY")
+        )
 
         self.session.headers.update({
             "User-Agent": "AI-Research-Assistant/1.0"
         })
 
-        if api_key:
+        if resolved_api_key:
             self.session.headers.update({
-                "x-api-key": api_key
+                "x-api-key": resolved_api_key
             })
 
     def search_papers(
@@ -34,12 +46,16 @@ class SemanticScholarClient:
         query: str = "computer vision",
         limit: int = 10
     ) -> list[Paper]:
+        """Search Semantic Scholar papers by query and return Paper objects."""
+
+        if not query or not query.strip():
+            raise ValueError("query cannot be empty.")
 
         if limit < 1 or limit > 100:
             raise ValueError("limit must be between 1 and 100.")
 
         params = {
-            "query": query,
+            "query": query.strip(),
             "limit": limit,
             "fields": (
                 "paperId,title,authors,abstract,year,"
@@ -48,11 +64,26 @@ class SemanticScholarClient:
             )
         }
 
-        response = self.session.get(
-            self.BASE_URL,
-            params=params,
-            timeout=30
-        )
+        response = None
+
+        for attempt in range(self.max_retries + 1):
+            response = self.session.get(
+                self.BASE_URL,
+                params=params,
+                timeout=30
+            )
+
+            if response.status_code == 429 and attempt < self.max_retries:
+                retry_after = response.headers.get("Retry-After")
+                try:
+                    wait_seconds = float(retry_after)
+                except (TypeError, ValueError):
+                    wait_seconds = self.retry_delay * (attempt + 1)
+
+                time.sleep(max(wait_seconds, 0))
+                continue
+
+            break
 
         response.raise_for_status()
 
@@ -69,6 +100,7 @@ class SemanticScholarClient:
         return papers
 
     def _parse_paper(self, item: dict) -> Paper | None:
+        """Convert one Semantic Scholar API item into our unified Paper model."""
 
         paper_id = item.get("paperId")
 
@@ -95,15 +127,18 @@ class SemanticScholarClient:
                 publication_date = date.fromisoformat(
                     publication_date
                 )
-            except ValueError:
+            except (TypeError, ValueError):
                 publication_date = None
         else:
             publication_date = None
 
         if not publication_date and item.get("year"):
-            publication_date = date(
-                item["year"], 1, 1
-            )
+            try:
+                publication_date = date(
+                    int(item["year"]), 1, 1
+                )
+            except (TypeError, ValueError):
+                publication_date = None
 
         paper_url = (
             f"https://arxiv.org/abs/{arxiv_id}"
@@ -113,13 +148,23 @@ class SemanticScholarClient:
             )
         )
 
-        pdf_url = open_access_pdf.get("url")
+        pdf_url = open_access_pdf.get("url") or None
+
+        raw_title = item.get("title") or ""
+        title = " ".join(raw_title.split()) or "Untitled"
+
+        raw_abstract = item.get("abstract")
+        abstract = (
+            raw_abstract.strip()
+            if isinstance(raw_abstract, str)
+            else None
+        ) or None
 
         return Paper(
             paper_id=f"semantic_scholar:{paper_id}",
-            title=item.get("title") or "Untitled",
+            title=title,
             authors=authors,
-            abstract=item.get("abstract"),
+            abstract=abstract,
             publication_date=publication_date,
             source="semantic_scholar",
             doi=doi,

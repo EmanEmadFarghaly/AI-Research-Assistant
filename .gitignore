@@ -5,3 +5,4 @@ __pycache__/
 .env
 credentials.json
 data/papers/
+data/seen_papers.json
