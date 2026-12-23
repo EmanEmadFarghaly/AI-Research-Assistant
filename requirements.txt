@@ -1,0 +1,8 @@
+requests
+pydantic
+python-dotenv
+pandas
+feedparser
+gspread
+google-auth
+pytest
