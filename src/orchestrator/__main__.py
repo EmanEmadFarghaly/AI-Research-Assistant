@@ -1,8 +1,10 @@
 """Run all three agents: python -m src.orchestrator [--papers N]"""
 
 import argparse
+import os
 
 from src.analysis.node import make_analysis_node
+from src.integrations.google_sheets_client import GoogleSheetsClient
 from src.orchestrator.graph import build_graph, make_discovery_node
 
 
@@ -13,10 +15,19 @@ def main() -> None:
     parser.add_argument("--keywords", nargs="*", help="Keep only matching papers.")
     parser.add_argument("--max-results", type=int, default=10)
     parser.add_argument("--papers", type=int, default=3, help="Papers to analyze.")
+    parser.add_argument("--no-sheets", action="store_true")
     args = parser.parse_args()
+
+    sheets = GoogleSheetsClient(
+        worksheet_name=os.getenv("GOOGLE_SHEET_WORKSHEET") or None
+    )
+    if args.no_sheets or not sheets.is_configured():
+        print("Google Sheets sync is off.")
+        sheets = None
 
     graph = build_graph(
         discovery=make_discovery_node(
+            sheets_client=sheets,
             category=args.category,
             max_results=args.max_results,
             download_limit=args.papers,

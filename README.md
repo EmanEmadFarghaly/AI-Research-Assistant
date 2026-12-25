@@ -99,3 +99,6 @@ Runs Discovery, Analysis and Insights in order with LangGraph:
 ```bash
 python -m src.orchestrator --category cs.CV --papers 3
 ```
+
+Found papers are saved to Google Sheets when `GOOGLE_SHEET_ID` and
+`GOOGLE_CREDENTIALS_PATH` are set. Use `--no-sheets` to skip this.
