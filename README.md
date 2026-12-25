@@ -71,3 +71,31 @@ Orchestrator integration:
 from src.analysis.node import make_analysis_node
 graph.add_node("analysis", make_analysis_node(limit=3))
 ```
+
+## Research Insights Agent (Agent 3)
+
+Compares the papers analyzed by Agent 2: methodologies, results, common
+limitations and potential research gaps. It needs at least 2 analyzed papers
+and uses the same Ollama model.
+
+```bash
+python -m src.insights --limit 5
+```
+
+Output: a Markdown report and a JSON file in `data/reports/`. Every finding
+cites its papers (P1, P2, ...). Findings that cite no real paper, or contain
+numbers missing from the cited papers, are removed and counted in the report.
+
+### Dashboard
+
+```bash
+streamlit run dashboard.py
+```
+
+## Full workflow (Orchestrator)
+
+Runs Discovery, Analysis and Insights in order with LangGraph:
+
+```bash
+python -m src.orchestrator --category cs.CV --papers 3
+```
