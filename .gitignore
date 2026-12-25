@@ -6,3 +6,5 @@ __pycache__/
 credentials.json
 data/papers/
 data/seen_papers.json
+
+data/analysis/

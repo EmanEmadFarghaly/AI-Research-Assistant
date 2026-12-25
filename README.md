@@ -51,3 +51,23 @@ You can also trigger `python -m src.main` from Windows Task Scheduler or cron fo
 ```bash
 pytest -v
 ```
+
+## Paper Analysis Agent (Agent 2)
+
+Reads PDFs, splits them into chunks, and uses a local open-source model
+through [Ollama](https://ollama.com) to extract a summary, methodology,
+datasets, results, limitations and future work. No LLM API key is needed.
+
+```bash
+ollama pull qwen3.5:4b
+python -m src.analysis --limit 1
+```
+
+Output: one JSON file per paper in `data/analysis/` (input for Agent 3).
+
+Orchestrator integration:
+
+```python
+from src.analysis.node import make_analysis_node
+graph.add_node("analysis", make_analysis_node(limit=3))
+```

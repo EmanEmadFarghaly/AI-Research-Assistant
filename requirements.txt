@@ -6,3 +6,5 @@ feedparser
 gspread
 google-auth
 pytest
+pypdf
+langgraph
