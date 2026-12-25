@@ -1,0 +1,7 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {"name": "Discovery (Agent 1)", "type": "debugpy", "request": "launch", "module": "src.main", "cwd": "${workspaceFolder}"},
+    {"name": "Analysis (Agent 2)", "type": "debugpy", "request": "launch", "module": "src.analysis", "args": ["--limit", "1"], "cwd": "${workspaceFolder}"}
+  ]
+}
