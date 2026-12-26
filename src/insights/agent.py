@@ -1,6 +1,7 @@
 """Research Insights Agent: many paper analyses -> comparison, gaps, report."""
 
 import json
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -53,12 +54,29 @@ Look for limitations nobody solves, future work, and missing evaluation.
 NOTES_BUDGET = 14000
 
 
+def _default_notes_budget() -> int:
+    raw = os.getenv("INSIGHTS_NOTES_BUDGET")
+    if not raw:
+        return NOTES_BUDGET
+    try:
+        value = int(raw)
+        return value if value > 0 else NOTES_BUDGET
+    except ValueError:
+        return NOTES_BUDGET
+
+
 class ResearchInsightsAgent:
     def __init__(
-        self, llm: InsightsLLM | None = None, output_dir: str | Path = "data/reports"
+        self,
+        llm: InsightsLLM | None = None,
+        output_dir: str | Path = "data/reports",
+        notes_budget: int | None = None,
     ):
         self.llm = llm or InsightsLLM()
         self.output_dir = Path(output_dir)
+        self.notes_budget = (
+            notes_budget if notes_budget is not None else _default_notes_budget()
+        )
 
     def generate(self, records: list[AnalysisRecord]) -> InsightsReport:
         """Compare the papers and return checked insights."""
@@ -76,9 +94,11 @@ class ResearchInsightsAgent:
         ]
 
         methodology = self._ask(
-            Comparison, METHODOLOGY_TASK, papers, ["summary", "methodology"]
+            Comparison, METHODOLOGY_TASK, papers, ["summary", "methodology"], warnings
         )
-        results = self._ask(Comparison, RESULTS_TASK, papers, ["datasets", "results"])
+        results = self._ask(
+            Comparison, RESULTS_TASK, papers, ["datasets", "results"], warnings
+        )
         for name, part in (("methodology", methodology), ("results", results)):
             part.similarities = self._check(
                 part.similarities, papers, 2, f"{name} similarities", warnings
@@ -91,7 +111,7 @@ class ResearchInsightsAgent:
         common: list[Finding] = []
         if sum(bool(r.analysis.limitations) for r in papers.values()) >= 2:
             found = self._ask(
-                CommonLimitations, LIMITATIONS_TASK, papers, ["limitations"]
+                CommonLimitations, LIMITATIONS_TASK, papers, ["limitations"], warnings
             )
             common = self._check(
                 found.limitations, papers, 2, "common limitations", warnings
@@ -102,6 +122,7 @@ class ResearchInsightsAgent:
             GAPS_TASK,
             papers,
             ["summary", "datasets", "limitations", "future_work"],
+            warnings,
         )
         return InsightsReport(
             created_at=datetime.now().isoformat(timespec="seconds"),
@@ -115,8 +136,25 @@ class ResearchInsightsAgent:
             warnings=warnings,
         )
 
-    def _ask(self, schema, task: str, papers: dict, fields: list[str]):
-        prompt = f"{task}\n<notes>\n{build_notes(papers, fields)}\n</notes>"
+    def _ask(
+        self,
+        schema,
+        task: str,
+        papers: dict,
+        fields: list[str],
+        warnings: list[str] | None = None,
+    ):
+        notes_text, truncated = build_notes_with_info(
+            papers, fields, budget=self.notes_budget
+        )
+        if truncated and warnings is not None:
+            message = (
+                f"Notes were truncated to fit {self.notes_budget} characters "
+                f"for {', '.join(fields)} ({', '.join(truncated)})."
+            )
+            if message not in warnings:
+                warnings.append(message)
+        prompt = f"{task}\n<notes>\n{notes_text}\n</notes>"
         return self.llm.generate_as(schema, SYSTEM_PROMPT, prompt)
 
     @staticmethod
@@ -154,18 +192,88 @@ class ResearchInsightsAgent:
         return json_path, markdown_path
 
 
-def build_notes(papers: dict[str, AnalysisRecord], fields: list[str]) -> str:
-    """JSON notes for the prompt, shortened evenly when there are many papers."""
+def _truncate_text(text: str, limit: int) -> str:
+    """Shorten text to at most limit chars, preferring sentence/word boundaries."""
 
-    limit = NOTES_BUDGET // (len(papers) * len(fields))
-    notes = {}
+    if len(text) <= limit:
+        return text
+    if limit <= 3:
+        return text[:limit]
+    head = text[: limit - 3]
+    for separator in (". ", "; ", " "):
+        cut = head.rfind(separator, limit // 2)
+        if cut != -1:
+            end = cut + (1 if separator == ". " else 0)
+            return head[:end].rstrip() + "..."
+    return head.rstrip() + "..."
+
+
+def _allocate_budgets(lengths: dict[tuple[str, str], int], budget: int) -> dict[tuple[str, str], int]:
+    """Give short fields what they need and split remaining space evenly."""
+
+    allocations: dict[tuple[str, str], int] = {}
+    remaining_budget = max(budget, 0)
+    remaining_keys = list(lengths)
+
+    while remaining_keys:
+        share = remaining_budget // len(remaining_keys)
+        satisfied = [key for key in remaining_keys if lengths[key] <= share]
+        if not satisfied:
+            for key in remaining_keys:
+                allocations[key] = share
+            break
+        for key in satisfied:
+            allocations[key] = lengths[key]
+            remaining_budget -= lengths[key]
+        remaining_keys = [key for key in remaining_keys if key not in allocations]
+
+    return allocations
+
+
+def build_notes_with_info(
+    papers: dict[str, AnalysisRecord],
+    fields: list[str],
+    budget: int = NOTES_BUDGET,
+) -> tuple[str, list[str]]:
+    """Build JSON notes within budget, returning (notes_json, truncated_labels)."""
+
+    raw_texts: dict[tuple[str, str], str] = {}
     for label, record in papers.items():
-        notes[label] = {"title": record.title}
         for field in fields:
             value = getattr(record.analysis, field)
             text = value if isinstance(value, str) else "; ".join(value)
-            notes[label][field] = text[:limit] or "not stated"
-    return json.dumps(notes, ensure_ascii=False, indent=1)
+            raw_texts[(label, field)] = text or "not stated"
+
+    allocations = _allocate_budgets(
+        {key: len(text) for key, text in raw_texts.items()}, budget
+    )
+    notes: dict[str, dict[str, str]] = {}
+    truncated: list[str] = []
+
+    for label, record in papers.items():
+        notes[label] = {"title": record.title}
+        for field in fields:
+            text = raw_texts[(label, field)]
+            limit = allocations[(label, field)]
+            if len(text) > limit:
+                notes[label][field] = _truncate_text(text, limit)
+                if label not in truncated:
+                    truncated.append(label)
+            else:
+                notes[label][field] = text
+
+    return json.dumps(notes, ensure_ascii=False, indent=1), truncated
+
+
+def build_notes(
+    papers: dict[str, AnalysisRecord],
+    fields: list[str],
+    budget: int = NOTES_BUDGET,
+) -> str:
+    """JSON notes for the prompt, shortened cleanly when over budget."""
+
+    notes_text, _ = build_notes_with_info(papers, fields, budget=budget)
+    return notes_text
 
 
 def numbers(text: str) -> set[str]:

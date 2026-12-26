@@ -2,6 +2,7 @@
 import requests
 
 from src.discovery.arxiv_client import ArxivClient
+from src.discovery.openalex_client import OpenAlexClient
 from src.discovery.paper_filter import PaperFilter
 from src.discovery.pdf_downloader import PDFDownloader
 from src.discovery.semantic_scholar_client import SemanticScholarClient
@@ -14,6 +15,7 @@ class DiscoveryPipeline:
     def __init__(self):
         self.arxiv_client = ArxivClient()
         self.semantic_scholar_client = SemanticScholarClient()
+        self.openalex_client = OpenAlexClient()
         self.paper_filter = PaperFilter()
         self.pdf_downloader = PDFDownloader()
 
@@ -24,6 +26,8 @@ class DiscoveryPipeline:
         download_limit: int = 3,
         semantic_scholar_query: str | None = None,
         semantic_scholar_limit: int = 10,
+        openalex_query: str | None = None,
+        openalex_limit: int = 10,
         keywords: list[str] | None = None,
     ) -> list[Paper]:
         """Fetch, deduplicate, filter, and download research papers."""
@@ -31,17 +35,19 @@ class DiscoveryPipeline:
         if download_limit < 0:
             raise ValueError("download_limit cannot be negative.")
 
-        print("\n[1/5] Fetching papers from arXiv...")
+        print("\n[1/6] Fetching papers from arXiv...")
 
-        papers = self.arxiv_client.search_papers(
-            category=category,
-            max_results=max_results
+        papers = list(
+            self.arxiv_client.search_papers(
+                category=category,
+                max_results=max_results
+            )
         )
 
         print(f"Fetched from arXiv: {len(papers)} papers")
 
         if semantic_scholar_query:
-            print("\n[2/5] Fetching papers from Semantic Scholar...")
+            print("\n[2/6] Fetching papers from Semantic Scholar...")
 
             try:
                 semantic_papers = self.semantic_scholar_client.search_papers(
@@ -57,15 +63,31 @@ class DiscoveryPipeline:
             except requests.RequestException as error:
                 print(f"Semantic Scholar fetch failed: {error}")
         else:
-            print("\n[2/5] Skipping Semantic Scholar (no query provided).")
+            print("\n[2/6] Skipping Semantic Scholar (no query provided).")
 
-        print("\n[3/5] Removing duplicates...")
+        if openalex_query:
+            print("\n[3/6] Fetching papers from OpenAlex...")
+
+            try:
+                openalex_papers = self.openalex_client.search_papers(
+                    query=openalex_query,
+                    limit=openalex_limit
+                )
+                print(f"Fetched from OpenAlex: {len(openalex_papers)} papers")
+                papers.extend(openalex_papers)
+
+            except requests.RequestException as error:
+                print(f"OpenAlex fetch failed: {error}")
+        else:
+            print("\n[3/6] Skipping OpenAlex (no query provided).")
+
+        print("\n[4/6] Removing duplicates...")
 
         papers = self.paper_filter.deduplicate(papers)
 
         print(f"Unique papers: {len(papers)}")
 
-        print("\n[4/5] Filtering papers...")
+        print("\n[5/6] Filtering papers...")
 
         papers = self.paper_filter.filter_papers(
             papers,
@@ -75,7 +97,7 @@ class DiscoveryPipeline:
 
         print(f"Papers after filtering: {len(papers)}")
 
-        print("\n[5/5] Downloading PDFs...")
+        print("\n[6/6] Downloading PDFs...")
 
         papers_to_download = papers[:download_limit]
 

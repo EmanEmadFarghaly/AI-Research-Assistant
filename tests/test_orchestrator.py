@@ -4,7 +4,11 @@ from src.analysis.analyzer import PaperAnalyzer
 from src.analysis.node import make_analysis_node
 from src.insights.agent import ResearchInsightsAgent
 from src.insights.node import make_insights_node
-from src.orchestrator.graph import build_graph, make_discovery_node
+from src.orchestrator.graph import (
+    build_graph,
+    make_discovery_node,
+    run_scheduled_workflow,
+)
 from test_analysis import FakeLLM as FakeAnalysisLLM
 from test_analysis import make_paper
 from test_insights import FakeLLM as FakeInsightsLLM
@@ -69,3 +73,57 @@ def test_sheets_failure_keeps_the_papers():
     result = make_discovery_node(FakePipeline([make_paper()]), sheets)({})
     assert len(result["papers"]) == 1
     assert result["errors"] == ["google sheets: no access"]
+
+
+def test_analysis_node_updates_sheets_and_survives_error(tmp_path):
+    class AnalysisSheets:
+        def __init__(self, error=None):
+            self.error = error
+            self.updated = []
+
+        def update_analyses(self, records, papers=None):
+            if self.error:
+                raise self.error
+            self.updated.extend(records)
+            return {"updated": len(records), "skipped": 0}
+
+    ok_sheets = AnalysisSheets()
+    node = make_analysis_node(
+        PaperAnalyzer(FakeAnalysisLLM(), tmp_path / "ok"),
+        sheets_client=ok_sheets,
+    )
+    ok_result = node({"papers": [make_paper()]})
+    assert len(ok_sheets.updated) == 1 and ok_result["errors"] == []
+
+    bad_sheets = AnalysisSheets(RuntimeError("quota"))
+    bad_node = make_analysis_node(
+        PaperAnalyzer(FakeAnalysisLLM(), tmp_path / "bad"),
+        sheets_client=bad_sheets,
+    )
+    bad_result = bad_node({"papers": [make_paper()]})
+    assert len(bad_result["analyses"]) == 1
+    assert bad_result["errors"] == ["google sheets (analysis): quota"]
+
+
+def test_run_scheduled_workflow_runs_and_handles_errors():
+    class FakeGraph:
+        def __init__(self):
+            self.calls = 0
+
+        def invoke(self, state):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("transient")
+            return {"papers": [1], "analyses": [1], "report_path": "r.md"}
+
+    sleeps = []
+    results = run_scheduled_workflow(
+        FakeGraph(),
+        interval_seconds=30,
+        max_runs=2,
+        sleep_fn=sleeps.append,
+    )
+    assert len(results) == 2
+    assert sleeps == [30]
+    assert "transient" in results[0]["errors"][0]
+    assert results[1]["report_path"] == "r.md"

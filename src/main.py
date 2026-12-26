@@ -39,6 +39,17 @@ def parse_args() -> argparse.Namespace:
         help="Maximum Semantic Scholar results to fetch (default: 10).",
     )
     parser.add_argument(
+        "--openalex-query",
+        default=None,
+        help="OpenAlex search query (defaults to --query; pass empty string to skip).",
+    )
+    parser.add_argument(
+        "--openalex-limit",
+        type=int,
+        default=10,
+        help="Maximum OpenAlex results to fetch (default: 10).",
+    )
+    parser.add_argument(
         "--download-limit",
         type=int,
         default=3,
@@ -91,6 +102,11 @@ def main() -> None:
     monitor = PaperMonitor(sheets_client=sheets_client)
 
     semantic_scholar_query = args.query.strip() or None
+    openalex_query = (
+        semantic_scholar_query
+        if args.openalex_query is None
+        else (args.openalex_query.strip() or None)
+    )
     sync_sheets = not args.no_sheets
 
     if args.schedule:
@@ -102,6 +118,8 @@ def main() -> None:
             download_limit=args.download_limit,
             semantic_scholar_query=semantic_scholar_query,
             semantic_scholar_limit=args.s2_limit,
+            openalex_query=openalex_query,
+            openalex_limit=args.openalex_limit,
             keywords=args.keywords,
             sync_sheets=sync_sheets,
         )
@@ -112,6 +130,8 @@ def main() -> None:
             download_limit=args.download_limit,
             semantic_scholar_query=semantic_scholar_query,
             semantic_scholar_limit=args.s2_limit,
+            openalex_query=openalex_query,
+            openalex_limit=args.openalex_limit,
             keywords=args.keywords,
             sync_sheets=sync_sheets,
         )

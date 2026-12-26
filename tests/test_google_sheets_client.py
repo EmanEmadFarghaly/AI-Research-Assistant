@@ -4,6 +4,7 @@ from unittest.mock import Mock
 import gspread
 import pytest
 
+from src.analysis.schemas import AnalysisRecord, PaperAnalysis
 from src.integrations.google_sheets_client import GoogleSheetsClient
 from src.models.paper import Paper
 
@@ -179,3 +180,61 @@ def test_sync_papers_skips_append_when_no_new_papers():
 
     assert result == {"added": 0, "skipped": 1}
     worksheet.append_rows.assert_not_called()
+
+
+def test_connect_accepts_extended_headers():
+    mock_client, _, worksheet = build_mock_gspread(
+        first_row=GoogleSheetsClient.EXTENDED_HEADERS
+    )
+    sheets = GoogleSheetsClient(sheet_id="sheet-123", client=mock_client)
+    assert sheets.connect() is worksheet
+
+
+def test_update_analyses_upgrades_headers_and_updates_rows():
+    mock_client, _, worksheet = build_mock_gspread(
+        first_row=GoogleSheetsClient.HEADERS,
+        col_values=["paper_id", "arxiv:1", "arxiv:2"],
+    )
+    worksheet.col_count = len(GoogleSheetsClient.HEADERS)
+    sheets = GoogleSheetsClient(sheet_id="sheet-123", client=mock_client)
+
+    record = AnalysisRecord(
+        paper_id="arxiv:1",
+        title="Paper 1",
+        analysis_level="full_text",
+        model="qwen3.5:4b",
+        analysis=PaperAnalysis(
+            summary="Concise summary.",
+            methodology="Transformer.",
+            datasets=["COCO"],
+            results=["mAP 51.2"],
+            limitations=["Slow"],
+            future_work=["Speed up"],
+        ),
+    )
+    missing_record = record.model_copy(update={"paper_id": "arxiv:missing"})
+    failed_paper = create_paper(paper_id="arxiv:2", status="failed")
+
+    result = sheets.update_analyses(
+        [record, missing_record],
+        papers=[create_paper(paper_id="arxiv:1", status="processed"), failed_paper],
+    )
+
+    assert result == {"updated": 1, "skipped": 1}
+    worksheet.resize.assert_called_once_with(
+        cols=len(GoogleSheetsClient.EXTENDED_HEADERS)
+    )
+    worksheet.update.assert_called_once_with(
+        range_name="A1",
+        values=[GoogleSheetsClient.EXTENDED_HEADERS],
+        value_input_option="RAW",
+    )
+    updates = worksheet.batch_update.call_args.args[0]
+    assert updates[0] == {"range": "L2", "values": [["processed"]]}
+    assert updates[1]["range"] == "M2:S2"
+    assert updates[1]["values"][0][:3] == [
+        "full_text",
+        "Concise summary.",
+        "Transformer.",
+    ]
+    assert updates[2] == {"range": "L3", "values": [["failed"]]}

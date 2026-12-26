@@ -1,6 +1,8 @@
 """LangGraph workflow: Discovery -> Analysis -> Insights."""
 
 import operator
+import time
+from datetime import datetime, timezone
 from typing import Annotated, Callable, TypedDict
 
 import requests
@@ -75,3 +77,57 @@ def build_graph(
     graph.add_edge("analysis", "research_insights")
     graph.add_edge("research_insights", END)
     return graph.compile()
+
+
+def run_scheduled_workflow(
+    graph,
+    interval_seconds: int = 3600,
+    max_runs: int | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> list[dict]:
+    """Invoke the compiled LangGraph workflow repeatedly on an interval."""
+
+    if interval_seconds <= 0:
+        raise ValueError("interval_seconds must be positive.")
+
+    if max_runs is not None and max_runs < 1:
+        raise ValueError("max_runs must be at least 1.")
+
+    results: list[dict] = []
+    run_number = 0
+
+    while max_runs is None or run_number < max_runs:
+        run_number += 1
+        timestamp = datetime.now(timezone.utc).isoformat()
+        print("\n" + "=" * 70)
+        print(f"WORKFLOW RUN {run_number} - {timestamp}")
+        print("=" * 70)
+
+        try:
+            state = graph.invoke({})
+            results.append(state)
+            print(
+                f"Papers found: {len(state.get('papers', []))}, "
+                f"analyzed: {len(state.get('analyses', []))}, "
+                f"report: {state.get('report_path') or 'none'}"
+            )
+            for error in state.get("errors", []):
+                print(f"Error: {error}")
+        except KeyboardInterrupt:
+            print("\nScheduled workflow stopped by user.")
+            break
+        except Exception as error:
+            print(f"Workflow run {run_number} failed: {error}")
+            results.append({"timestamp": timestamp, "errors": [str(error)]})
+
+        if max_runs is not None and run_number >= max_runs:
+            break
+
+        print(f"\nSleeping for {interval_seconds} seconds...")
+        try:
+            sleep_fn(interval_seconds)
+        except KeyboardInterrupt:
+            print("\nScheduled workflow stopped by user.")
+            break
+
+    return results

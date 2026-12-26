@@ -142,3 +142,29 @@ def test_search_papers_retries_on_rate_limit(monkeypatch):
 
     assert len(papers) == 1
     assert client.session.get.call_count == 2
+
+
+def test_search_papers_uses_bulk_endpoint_sorted_by_newest():
+    client = SemanticScholarClient()
+
+    mock_response = Mock()
+    mock_response.status_code = 200
+    mock_response.headers = {}
+    mock_response.json.return_value = {
+        "data": sample_response()["data"] * 3
+    }
+    mock_response.raise_for_status = Mock()
+    client.session.get = Mock(return_value=mock_response)
+
+    papers = client.search_papers(
+        query="computer vision",
+        limit=2,
+        publication_date_or_year="2025-01-01:",
+    )
+
+    assert len(papers) == 2
+    called_url = client.session.get.call_args.args[0]
+    called_params = client.session.get.call_args.kwargs["params"]
+    assert called_url.endswith("/paper/search/bulk")
+    assert called_params["sort"] == "publicationDate:desc"
+    assert called_params["publicationDateOrYear"] == "2025-01-01:"

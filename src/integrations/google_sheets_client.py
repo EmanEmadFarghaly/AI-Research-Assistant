@@ -5,10 +5,28 @@ import gspread
 from dotenv import load_dotenv
 from google.oauth2.service_account import Credentials
 
+from src.analysis.schemas import AnalysisRecord
 from src.models.paper import Paper
 
 
 load_dotenv()
+
+# Google Sheets cells are limited to 50,000 characters.
+MAX_CELL_LENGTH = 49000
+
+
+def _clip(text: str, limit: int = MAX_CELL_LENGTH) -> str:
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _col_letter(index: int) -> str:
+    """Convert a 1-based column number to a spreadsheet column letter."""
+
+    letters = ""
+    while index > 0:
+        index, rem = divmod(index - 1, 26)
+        letters = chr(65 + rem) + letters
+    return letters
 
 
 class GoogleSheetsClient:
@@ -30,6 +48,18 @@ class GoogleSheetsClient:
         "keywords",
         "status",
     ]
+
+    ANALYSIS_HEADERS = [
+        "analysis_level",
+        "summary",
+        "methodology",
+        "datasets",
+        "results",
+        "limitations",
+        "future_work",
+    ]
+
+    EXTENDED_HEADERS = HEADERS + ANALYSIS_HEADERS
 
     def __init__(
         self,
@@ -116,11 +146,32 @@ class GoogleSheetsClient:
                 values=[cls.HEADERS],
                 value_input_option="RAW",
             )
-        elif first_row != cls.HEADERS:
+        elif first_row not in (cls.HEADERS, cls.EXTENDED_HEADERS):
             raise ValueError(
                 "Worksheet headers do not match expected schema: "
                 f"{cls.HEADERS}"
             )
+
+    @classmethod
+    def _ensure_extended_headers(cls, worksheet: gspread.Worksheet) -> None:
+        """Upgrade row 1 to include analysis columns when needed."""
+
+        first_row = worksheet.row_values(1)
+        if first_row == cls.EXTENDED_HEADERS:
+            return
+        if first_row not in ([], cls.HEADERS):
+            raise ValueError(
+                "Worksheet headers do not match expected schema: "
+                f"{cls.EXTENDED_HEADERS}"
+            )
+        col_count = getattr(worksheet, "col_count", None)
+        if isinstance(col_count, int) and col_count < len(cls.EXTENDED_HEADERS):
+            worksheet.resize(cols=len(cls.EXTENDED_HEADERS))
+        worksheet.update(
+            range_name="A1",
+            values=[cls.EXTENDED_HEADERS],
+            value_input_option="RAW",
+        )
 
     @staticmethod
     def paper_to_row(paper: Paper) -> list[str]:
@@ -191,5 +242,89 @@ class GoogleSheetsClient:
 
         return {
             "added": len(rows_to_add),
+            "skipped": skipped,
+        }
+
+    @staticmethod
+    def analysis_to_cells(record: AnalysisRecord) -> list[str]:
+        """Convert an AnalysisRecord into cell values matching ANALYSIS_HEADERS."""
+
+        analysis = record.analysis
+        return [
+            record.analysis_level,
+            _clip(analysis.summary),
+            _clip(analysis.methodology),
+            _clip("; ".join(analysis.datasets)),
+            _clip("; ".join(analysis.results)),
+            _clip("; ".join(analysis.limitations)),
+            _clip("; ".join(analysis.future_work)),
+        ]
+
+    def update_analyses(
+        self,
+        records: list[AnalysisRecord],
+        papers: list[Paper] | None = None,
+    ) -> dict[str, int]:
+        """Write Agent 2 status and analysis fields onto existing sheet rows.
+
+        Automatically appends ANALYSIS_HEADERS to row 1 if the sheet still uses
+        the original 12-column schema.
+        """
+
+        worksheet = self.connect()
+        self._ensure_extended_headers(worksheet)
+
+        col_values = worksheet.col_values(1)
+        row_by_id = {
+            value.strip(): row_index
+            for row_index, value in enumerate(col_values[1:], start=2)
+            if value and value.strip()
+        }
+        status_by_id = {
+            paper.paper_id.strip(): paper.status for paper in (papers or [])
+        }
+
+        status_col = _col_letter(self.HEADERS.index("status") + 1)
+        analysis_start_col = _col_letter(len(self.HEADERS) + 1)
+        analysis_end_col = _col_letter(len(self.EXTENDED_HEADERS))
+
+        updates: list[dict] = []
+        updated_ids: set[str] = set()
+        skipped = 0
+
+        for record in records:
+            paper_id = record.paper_id.strip()
+            row_index = row_by_id.get(paper_id)
+            if row_index is None:
+                skipped += 1
+                continue
+
+            status = status_by_id.get(paper_id, "processed")
+            updates.append({
+                "range": f"{status_col}{row_index}",
+                "values": [[status]],
+            })
+            updates.append({
+                "range": f"{analysis_start_col}{row_index}:{analysis_end_col}{row_index}",
+                "values": [self.analysis_to_cells(record)],
+            })
+            updated_ids.add(paper_id)
+
+        # Also update status for papers that failed analysis without a record.
+        for paper_id, status in status_by_id.items():
+            if paper_id in updated_ids or status != "failed":
+                continue
+            row_index = row_by_id.get(paper_id)
+            if row_index is not None:
+                updates.append({
+                    "range": f"{status_col}{row_index}",
+                    "values": [[status]],
+                })
+
+        if updates:
+            worksheet.batch_update(updates, value_input_option="RAW")
+
+        return {
+            "updated": len(updated_ids),
             "skipped": skipped,
         }

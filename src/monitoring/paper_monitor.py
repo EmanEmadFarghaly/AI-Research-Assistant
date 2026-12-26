@@ -55,6 +55,8 @@ class PaperMonitor:
         download_limit: int = 3,
         semantic_scholar_query: str | None = "computer vision",
         semantic_scholar_limit: int = 10,
+        openalex_query: str | None = None,
+        openalex_limit: int = 10,
         keywords: list[str] | None = None,
         sync_sheets: bool = True,
     ) -> dict[str, int | str | None]:
@@ -74,6 +76,8 @@ class PaperMonitor:
             download_limit=download_limit,
             semantic_scholar_query=semantic_scholar_query,
             semantic_scholar_limit=semantic_scholar_limit,
+            openalex_query=openalex_query,
+            openalex_limit=openalex_limit,
             keywords=keywords,
         )
 
@@ -141,6 +145,8 @@ class PaperMonitor:
         download_limit: int = 3,
         semantic_scholar_query: str | None = "computer vision",
         semantic_scholar_limit: int = 10,
+        openalex_query: str | None = None,
+        openalex_limit: int = 10,
         keywords: list[str] | None = None,
         sync_sheets: bool = True,
         sleep_fn: Callable[[float], None] = time.sleep,
@@ -166,6 +172,8 @@ class PaperMonitor:
                     download_limit=download_limit,
                     semantic_scholar_query=semantic_scholar_query,
                     semantic_scholar_limit=semantic_scholar_limit,
+                    openalex_query=openalex_query,
+                    openalex_limit=openalex_limit,
                     keywords=keywords,
                     sync_sheets=sync_sheets,
                 )

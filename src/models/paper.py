@@ -15,7 +15,7 @@ class Paper(BaseModel):
 
     publication_date: date | None = None
 
-    source: Literal["arxiv", "semantic_scholar"]
+    source: Literal["arxiv", "semantic_scholar", "openalex"]
 
     doi: str | None = None
 

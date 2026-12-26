@@ -14,7 +14,7 @@ load_dotenv()
 class SemanticScholarClient:
     """Client for searching papers using Semantic Scholar API."""
 
-    BASE_URL = "https://api.semanticscholar.org/graph/v1/paper/search"
+    BASE_URL = "https://api.semanticscholar.org/graph/v1/paper/search/bulk"
 
     def __init__(
         self,
@@ -44,9 +44,11 @@ class SemanticScholarClient:
     def search_papers(
         self,
         query: str = "computer vision",
-        limit: int = 10
+        limit: int = 10,
+        sort: str | None = "publicationDate:desc",
+        publication_date_or_year: str | None = None,
     ) -> list[Paper]:
-        """Search Semantic Scholar papers by query and return Paper objects."""
+        """Search Semantic Scholar papers by query, newest first by default."""
 
         if not query or not query.strip():
             raise ValueError("query cannot be empty.")
@@ -54,15 +56,18 @@ class SemanticScholarClient:
         if limit < 1 or limit > 100:
             raise ValueError("limit must be between 1 and 100.")
 
-        params = {
+        params: dict[str, str] = {
             "query": query.strip(),
-            "limit": limit,
             "fields": (
                 "paperId,title,authors,abstract,year,"
                 "publicationDate,externalIds,openAccessPdf,"
                 "url,fieldsOfStudy"
             )
         }
+        if sort:
+            params["sort"] = sort
+        if publication_date_or_year:
+            params["publicationDateOrYear"] = publication_date_or_year
 
         response = None
 
@@ -96,6 +101,8 @@ class SemanticScholarClient:
 
             if paper:
                 papers.append(paper)
+                if len(papers) >= limit:
+                    break
 
         return papers
 

@@ -101,3 +101,36 @@ def test_merge_keeps_fields_the_model_dropped(tmp_path):
     notes = [PaperAnalysis(datasets=["A"]), PaperAnalysis(datasets=["A", "B"])]
     merged = PaperAnalyzer(FakeLLM(), tmp_path)._merge("T", notes)
     assert merged.datasets == ["A", "B"]
+
+
+def test_infer_paper_id_restores_known_source_prefix():
+    from src.analysis.__main__ import infer_paper_id
+
+    assert infer_paper_id("arxiv_2612.12345") == "arxiv:2612.12345"
+    assert infer_paper_id("semantic_scholar_abc123") == "semantic_scholar:abc123"
+    assert infer_paper_id("openalex_W12345") == "openalex:W12345"
+    assert infer_paper_id("custom_paper") == "custom_paper"
+
+
+def test_extract_text_uses_ocr_fallback_for_scanned_pdf(tmp_path, monkeypatch):
+    from src.analysis import pdf_extractor
+
+    pdf_file = tmp_path / "scanned.pdf"
+    pdf_file.write_bytes(b"%PDF-1.4")
+
+    class FakePage:
+        def extract_text(self):
+            return ""
+
+    class FakeReader:
+        pages = [FakePage()]
+
+    monkeypatch.setattr(pdf_extractor, "PdfReader", lambda _: FakeReader())
+    monkeypatch.setattr(pdf_extractor, "ocr_available", lambda: True)
+    monkeypatch.setattr(
+        pdf_extractor,
+        "_extract_text_with_ocr",
+        lambda _: "Recovered OCR text. " * 20,
+    )
+
+    assert "Recovered OCR text." in pdf_extractor.extract_text(pdf_file)

@@ -166,3 +166,46 @@ def test_pipeline_continues_when_semantic_scholar_fails():
 
     assert len(result) == 1
     assert result[0].paper_id == "arxiv:2612.11111"
+
+
+def test_pipeline_merges_openalex_and_survives_failure():
+    pipeline = DiscoveryPipeline()
+
+    arxiv_paper = create_paper("arxiv:2612.11111", doi="10.1234/shared")
+    openalex_dup = create_paper(
+        "openalex:W1", source="openalex", doi="10.1234/shared"
+    )
+    openalex_unique = create_paper(
+        "openalex:W2", source="openalex", doi="10.1234/oa-unique"
+    )
+
+    pipeline.arxiv_client.search_papers = Mock(return_value=[arxiv_paper])
+    pipeline.openalex_client.search_papers = Mock(
+        return_value=[openalex_dup, openalex_unique]
+    )
+
+    result = pipeline.run(
+        max_results=1,
+        download_limit=0,
+        openalex_query="computer vision",
+        openalex_limit=2,
+    )
+
+    assert {paper.paper_id for paper in result} == {
+        "arxiv:2612.11111",
+        "openalex:W2",
+    }
+    pipeline.openalex_client.search_papers.assert_called_once_with(
+        query="computer vision",
+        limit=2,
+    )
+
+    pipeline.openalex_client.search_papers = Mock(
+        side_effect=requests.RequestException("timeout")
+    )
+    fallback = pipeline.run(
+        max_results=1,
+        download_limit=0,
+        openalex_query="computer vision",
+    )
+    assert [paper.paper_id for paper in fallback] == ["arxiv:2612.11111"]

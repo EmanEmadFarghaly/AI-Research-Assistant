@@ -135,6 +135,23 @@ def test_notes_stay_inside_the_budget():
     assert len(build_notes(papers, ["summary"])) < NOTES_BUDGET * 1.2
 
 
+def test_notes_reallocate_unused_budget_and_flag_truncation():
+    long_summary = ("Sentence one. " * 200).strip()
+    papers = {
+        "P1": make_record(1, summary="Short summary."),
+        "P2": make_record(2, summary=long_summary),
+    }
+    notes_json = build_notes(papers, ["summary"], budget=500)
+    parsed = json.loads(notes_json)
+    assert parsed["P1"]["summary"] == "Short summary."
+    assert parsed["P2"]["summary"].endswith("...")
+    assert len(parsed["P2"]["summary"]) > 250
+
+    agent = ResearchInsightsAgent(FakeLLM(), notes_budget=200)
+    report = agent.generate([papers["P1"], papers["P2"]])
+    assert any("truncated" in w for w in report.warnings)
+
+
 def test_markdown_table_survives_pipes_and_newlines():
     records = [make_record(1, methodology="a | b\nc"), make_record(2)]
     text = render_markdown(ResearchInsightsAgent(FakeLLM()).generate(records))
