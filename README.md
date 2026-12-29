@@ -33,6 +33,21 @@ The project is designed to support research exploration—not to replace reading
 - **Optional Google Sheets integration:** Sync discovered paper metadata and analysis summaries when credentials are configured.
 - **Scheduled workflows:** Run discovery or the complete multi-agent workflow repeatedly at a configurable interval.
 
+## Project Report
+
+The complete project report provides an in-depth technical overview of the AI Research Assistant, including its design decisions, system architecture, implementation, and verification.
+
+The report covers:
+
+- **Problem Definition:** Challenges in automating scientific literature reviews and cross-paper analysis.
+- **System Architecture:** The LangGraph-based multi-agent workflow and shared research state.
+- **Agent Implementation:** Detailed explanations of the Discovery, Paper Analysis, and Research Insights agents.
+- **Engineering Decisions:** Map-reduce PDF processing, local LLM integration, structured output validation, and hallucination-mitigation mechanisms.
+- **Integrations & Outputs:** Google Sheets synchronization, generated research reports, and the Streamlit dashboard.
+- **Testing & Verification:** Automated test suite results and live workflow demonstration.
+
+ **[View the Full Project Report (PDF)](docs/AI-Research-Assistant-Report.pdf)**
+
 ## Workflow
 
 The full workflow is orchestrated with LangGraph:
